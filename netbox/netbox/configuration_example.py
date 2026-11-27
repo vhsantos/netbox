@@ -91,6 +91,12 @@ ADMINS = [
     # ('John Doe', 'jdoe@example.com'),
 ]
 
+# Default lifetime (in days) for new API tokens created without an expiration. Falls back to the maximum below.
+API_TOKEN_DEFAULT_LIFETIME = None
+
+# Maximum lifetime (in days) of new API tokens, counted from creation. When set, an expiration is required.
+API_TOKEN_MAX_LIFETIME = None
+
 # Enable any desired validators for local account passwords below. For a list of included validators, please see the
 # Django documentation at https://docs.djangoproject.com/en/stable/topics/auth/passwords/#password-validation.
 AUTH_PASSWORD_VALIDATORS = [

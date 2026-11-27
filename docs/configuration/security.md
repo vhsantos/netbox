@@ -13,6 +13,24 @@ A list of permitted URL schemes referenced when rendering links within NetBox. T
 
 ---
 
+## API_TOKEN_DEFAULT_LIFETIME
+
+Default: `None`
+
+The number of days for which a new API token is valid when no expiration time is given. The web UI pre-fills the expiration field with this value, and the REST API applies it when the `expires` field is omitted (an explicit `null` is not replaced). If not set, the value of [`API_TOKEN_MAX_LIFETIME`](#api_token_max_lifetime) is used. Must not exceed `API_TOKEN_MAX_LIFETIME`.
+
+---
+
+## API_TOKEN_MAX_LIFETIME
+
+Default: `None`
+
+The maximum number of days for which an API token may be valid, measured from its creation. When set, every new token must have an expiration time no later than this, whether created via the web UI, the REST API, or the token provisioning endpoint.
+
+Tokens which already exist when this parameter is set are not modified. They remain editable, but their expiration time can only be shortened or set within the allowed window (measured from the token's original creation time); it cannot be removed or extended beyond the limit.
+
+---
+
 ## AUTH_PASSWORD_VALIDATORS
 
 This parameter acts as a pass-through for configuring Django's built-in password validators for local user accounts. These rules are applied whenever a user's password is created or updated to ensure that it meets minimum criteria such as length or complexity. The default configuration is shown below.

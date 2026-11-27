@@ -1,7 +1,9 @@
 import uuid
+from datetime import timedelta
 
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.exceptions import JobFailed
 from core.models import Job, ObjectType
@@ -297,6 +299,89 @@ class TokenTestCase(
 
         response = self.client.post(url, data, format='json', **self.header)
         self.assertEqual(response.status_code, 403)
+
+    @override_settings(API_TOKEN_MAX_LIFETIME=90, API_TOKEN_DEFAULT_LIFETIME=30)
+    def test_create_token_max_lifetime(self):
+        """
+        Creating a Token via the REST API must respect API_TOKEN_MAX_LIFETIME.
+        """
+        self.add_permissions('users.add_token')
+        user = User.objects.create_user(username='token_duration_user')
+        url = reverse('users-api:token-list')
+
+        # Omitting expires applies the default lifetime
+        response = self.client.post(url, {'user': user.pk}, format='json', **self.header)
+        self.assertHttpStatus(response, 201)
+        token = Token.objects.get(pk=response.data['id'])
+        self.assertLessEqual(token.expires, timezone.now() + timedelta(days=30))
+        self.assertGreater(token.expires, timezone.now() + timedelta(days=29))
+
+        # An explicit null is rejected
+        response = self.client.post(url, {'user': user.pk, 'expires': None}, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+        self.assertIn('expires', response.data)
+
+        # An expiration beyond the limit is rejected
+        expires = (timezone.now() + timedelta(days=91)).isoformat()
+        response = self.client.post(url, {'user': user.pk, 'expires': expires}, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+        self.assertIn('expires', response.data)
+
+    @override_settings(API_TOKEN_MAX_LIFETIME=90)
+    def test_update_token_max_lifetime(self):
+        """
+        Editing a Token via the REST API must not clear or extend its expiration beyond the limit.
+        """
+        self.add_permissions('users.change_token')
+        token = Token.objects.create(user=self.user, expires=timezone.now() + timedelta(days=30))
+        url = reverse('users-api:token-detail', kwargs={'pk': token.pk})
+
+        response = self.client.patch(url, {'expires': None}, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+
+        expires = (timezone.now() + timedelta(days=91)).isoformat()
+        response = self.client.patch(url, {'expires': expires}, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+
+        response = self.client.patch(url, {'description': 'Updated'}, format='json', **self.header)
+        self.assertHttpStatus(response, 200)
+
+    @override_settings(API_TOKEN_MAX_LIFETIME=90)
+    def test_provision_token_max_lifetime(self):
+        """
+        The token provisioning endpoint must respect API_TOKEN_MAX_LIFETIME.
+        """
+        user_credentials = {
+            'username': 'user1',
+            'password': 'abc123',
+        }
+        User.objects.create_user(**user_credentials)
+        url = reverse('users-api:token_provision')
+
+        data = {**user_credentials, 'expires': '2099-12-31T23:59:59Z'}
+        response = self.client.post(url, data, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+        self.assertIn('expires', response.data)
+
+        response = self.client.post(url, user_credentials, format='json', **self.header)
+        self.assertHttpStatus(response, 201)
+        self.assertIsNotNone(response.data['expires'])
+
+    def test_provision_token_past_expiration(self):
+        """
+        The token provisioning endpoint must reject an expiration time in the past.
+        """
+        user_credentials = {
+            'username': 'user1',
+            'password': 'abc123',
+        }
+        User.objects.create_user(**user_credentials)
+        url = reverse('users-api:token_provision')
+
+        data = {**user_credentials, 'expires': '2000-01-01T00:00:00Z'}
+        response = self.client.post(url, data, format='json', **self.header)
+        self.assertHttpStatus(response, 400)
+        self.assertIn('expires', response.data)
 
     def test_provision_token_other_user(self):
         """

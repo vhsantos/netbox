@@ -82,6 +82,8 @@ elif hasattr(configuration, 'DATABASE') and hasattr(configuration, 'DATABASES'):
 param = partial(get_param, configuration)
 ADMINS = param('ADMINS', [], types=(list, tuple))
 ALLOWED_HOSTS = param('ALLOWED_HOSTS', types=(list, tuple))  # Required
+API_TOKEN_DEFAULT_LIFETIME = param('API_TOKEN_DEFAULT_LIFETIME', None, types=int, min_value=1, allow_none=True)
+API_TOKEN_MAX_LIFETIME = param('API_TOKEN_MAX_LIFETIME', None, types=int, min_value=1, allow_none=True)
 API_TOKEN_PEPPERS = param('API_TOKEN_PEPPERS', {}, types=dict)
 AUTH_PASSWORD_VALIDATORS = param('AUTH_PASSWORD_VALIDATORS', [
     {
@@ -256,6 +258,14 @@ if API_TOKEN_PEPPERS:
     validate_peppers(API_TOKEN_PEPPERS)
 else:
     warnings.warn("API_TOKEN_PEPPERS is not defined. v2 API tokens cannot be used.")
+
+# A default token lifetime can never exceed the enforced maximum
+if API_TOKEN_DEFAULT_LIFETIME and API_TOKEN_MAX_LIFETIME and \
+        API_TOKEN_DEFAULT_LIFETIME > API_TOKEN_MAX_LIFETIME:
+    raise ImproperlyConfigured(
+        f"API_TOKEN_DEFAULT_LIFETIME ({API_TOKEN_DEFAULT_LIFETIME}) must not exceed "
+        f"API_TOKEN_MAX_LIFETIME ({API_TOKEN_MAX_LIFETIME})."
+    )
 
 # Validate update repo URL and timeout
 if RELEASE_CHECK_URL:

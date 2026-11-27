@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 import zoneinfo
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
@@ -23,6 +24,15 @@ from utilities.querysets import RestrictedQuerySet
 __all__ = (
     'Token',
 )
+
+
+def _server_time(value):
+    """
+    Return a datetime as an ISO string in the server time zone, plus the zone name, for validation messages.
+    """
+    current_tz = zoneinfo.ZoneInfo(settings.TIME_ZONE)
+    value = value.astimezone(current_tz)
+    return f'{value.date().isoformat()} {value.time().isoformat(timespec="seconds")}', current_tz.key
 
 
 class Token(models.Model):
@@ -236,17 +246,67 @@ class Token(models.Model):
         # Prevent creating a token with a past expiration date
         # while allowing updates to existing tokens.
         if self.pk is None and self.is_expired:
-            current_tz = zoneinfo.ZoneInfo(settings.TIME_ZONE)
-            now = timezone.now().astimezone(current_tz)
-            current_time_str = f'{now.date().isoformat()} {now.time().isoformat(timespec="seconds")}'
+            current_time_str, tz_name = _server_time(timezone.now())
 
             # Translators: {current_time} is the current server date and time in ISO format,
             # {timezone} is the configured server time zone (for example, "UTC" or "Europe/Berlin").
             message = _(
                 'Expiration time must be in the future. Current server time is {current_time} ({timezone}).'
-            ).format(current_time=current_time_str, timezone=current_tz.key)
+            ).format(current_time=current_time_str, timezone=tz_name)
 
             raise ValidationError({'expires': message})
+
+        self._validate_max_lifetime()
+
+    def _validate_max_lifetime(self):
+        """
+        Enforce API_TOKEN_MAX_LIFETIME, measured from the token's creation time.
+        """
+        max_days = settings.API_TOKEN_MAX_LIFETIME
+        if not max_days:
+            return
+
+        latest = (self.created or timezone.now()) + timedelta(days=max_days)
+        if self.expires is not None and self.expires <= latest:
+            return
+
+        # Only an out-of-policy value on an existing token needs the stored one to decide
+        if not self._state.adding:
+            original = Token.objects.filter(pk=self.pk).values_list('expires', flat=True).first()
+            # Leave tokens that predate the policy editable as long as their expiration isn't touched
+            if self.expires is None and original is None:
+                return
+            # Shortening a token's lifetime is always allowed
+            if self.expires is not None and original is not None and self.expires <= original:
+                return
+
+        if self.expires is None:
+            raise ValidationError({
+                'expires': _(
+                    'An expiration time is required. Tokens may be valid for at most {days} days.'
+                ).format(days=max_days)
+            })
+
+        latest_str, tz_name = _server_time(latest)
+
+        # Translators: {days} is the maximum token lifetime, {latest} is the latest allowed date and time in ISO
+        # format and {timezone} is the configured server time zone.
+        message = _(
+            'Tokens may be valid for at most {days} days after creation. The latest allowed expiration time is '
+            '{latest} ({timezone}).'
+        ).format(days=max_days, latest=latest_str, timezone=tz_name)
+
+        raise ValidationError({'expires': message})
+
+    @staticmethod
+    def get_default_expiration():
+        """
+        Return the expiration time to apply to a new token, or None if no default lifetime is configured.
+        """
+        days = settings.API_TOKEN_DEFAULT_LIFETIME or settings.API_TOKEN_MAX_LIFETIME
+        if not days:
+            return None
+        return timezone.now() + timedelta(days=days)
 
     def save(self, *args, **kwargs):
         # If creating a new Token and no token value has been specified, generate one

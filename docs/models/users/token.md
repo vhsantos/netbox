@@ -26,6 +26,8 @@ The date and time at which the token was created.
 
 An optional date and time after which the token will no longer be valid. Tokens without an expiration never expire.
 
+Administrators can require an expiration and cap token lifetimes using the [`API_TOKEN_MAX_LIFETIME`](../../configuration/security.md#api_token_max_lifetime) configuration parameter, and set a default via [`API_TOKEN_DEFAULT_LIFETIME`](../../configuration/security.md#api_token_default_lifetime).
+
 ### Last Used
 
 The date and time at which the token was most recently used to authenticate a request. This value is updated at most once per minute to limit database write overhead.

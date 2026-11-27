@@ -57,7 +57,14 @@ class TokenSerializer(ValidatedModelSerializer):
         if token_user and token_user != request.user and not user_may_grant_token(request.user, token_user):
             raise PermissionDenied("This user does not have permission to create tokens for other users.")
 
+        self._set_default_expiration(data)
+
         return super().validate(data)
+
+    def _set_default_expiration(self, data):
+        # Only fill in a missing value on creation; an explicit null is left for model validation to judge
+        if self.instance is None and 'expires' not in data and (default := Token.get_default_expiration()):
+            data['expires'] = default
 
     def create(self, validated_data):
         instance = super().create(validated_data)
@@ -114,4 +121,8 @@ class TokenProvisionSerializer(TokenSerializer):
         # Inject the user into the validated data
         data['user'] = user
 
-        return data
+        self._set_default_expiration(data)
+
+        # The password already proves ownership, so skip TokenSerializer's grant_token check but keep model validation
+        # so expiration rules still apply
+        return ValidatedModelSerializer.validate(self, data)

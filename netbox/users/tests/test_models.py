@@ -131,6 +131,93 @@ class TokenTestCase(TestCase):
             self.assertTrue(all(c in TOKEN_CHARSET for c in value))
 
 
+@override_settings(API_TOKEN_MAX_LIFETIME=90, API_TOKEN_DEFAULT_LIFETIME=None)
+class TokenMaxLifetimeTestCase(TestCase):
+    """
+    Test enforcement of API_TOKEN_MAX_LIFETIME.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = create_test_user('User 1')
+
+    def assertExpiresInvalid(self, token):
+        with self.assertRaises(ValidationError) as cm:
+            token.full_clean()
+        self.assertIn('expires', cm.exception.error_dict)
+
+    def create_legacy_token(self, created_days_ago=0, expires=None):
+        # Bypass clean() to simulate a token created before the policy was enabled
+        token = Token.objects.create(user=self.user, expires=expires)
+        Token.objects.filter(pk=token.pk).update(created=timezone.now() - timedelta(days=created_days_ago))
+        token.refresh_from_db()
+        return token
+
+    def test_create_requires_expiration(self):
+        self.assertExpiresInvalid(Token(user=self.user, expires=None))
+
+    def test_create_within_limit(self):
+        token = Token(user=self.user, expires=timezone.now() + timedelta(days=89))
+        token.full_clean()
+
+    def test_create_beyond_limit(self):
+        self.assertExpiresInvalid(Token(user=self.user, expires=timezone.now() + timedelta(days=91)))
+
+    @override_settings(API_TOKEN_MAX_LIFETIME=None)
+    def test_no_limit_configured(self):
+        Token(user=self.user, expires=None).full_clean()
+        Token(user=self.user, expires=timezone.now() + timedelta(days=3650)).full_clean()
+
+    def test_edit_cannot_clear_expiration(self):
+        token = self.create_legacy_token(expires=timezone.now() + timedelta(days=30))
+        token.expires = None
+        self.assertExpiresInvalid(token)
+
+    def test_edit_cannot_extend_beyond_limit(self):
+        token = self.create_legacy_token(created_days_ago=10, expires=timezone.now() + timedelta(days=30))
+        # 85 days from now is 95 days after creation
+        token.expires = timezone.now() + timedelta(days=85)
+        self.assertExpiresInvalid(token)
+
+    def test_edit_can_extend_within_limit(self):
+        token = self.create_legacy_token(created_days_ago=10, expires=timezone.now() + timedelta(days=30))
+        token.expires = timezone.now() + timedelta(days=75)
+        token.full_clean()
+
+    def test_edit_can_shorten_expiration(self):
+        # Legacy token whose expiration already exceeds the limit may still be shortened
+        token = self.create_legacy_token(created_days_ago=200, expires=timezone.now() + timedelta(days=365))
+        token.expires = timezone.now() + timedelta(days=1)
+        token.full_clean()
+
+    def test_edit_legacy_token_without_touching_expiration(self):
+        token = self.create_legacy_token(created_days_ago=200, expires=None)
+        token.description = 'Updated'
+        token.enabled = False
+        token.full_clean()
+
+        token = self.create_legacy_token(created_days_ago=200, expires=timezone.now() + timedelta(days=365))
+        token.description = 'Updated'
+        token.full_clean()
+
+    def test_edit_legacy_token_cannot_gain_long_expiration(self):
+        token = self.create_legacy_token(created_days_ago=200, expires=None)
+        token.expires = timezone.now() + timedelta(days=30)
+        self.assertExpiresInvalid(token)
+
+    def test_default_expiration(self):
+        before = timezone.now()
+        expires = Token.get_default_expiration()
+        self.assertGreaterEqual(expires, before + timedelta(days=90))
+        self.assertLessEqual(expires, timezone.now() + timedelta(days=90))
+
+        with override_settings(API_TOKEN_DEFAULT_LIFETIME=30):
+            self.assertLessEqual(Token.get_default_expiration(), timezone.now() + timedelta(days=30))
+
+        with override_settings(API_TOKEN_MAX_LIFETIME=None):
+            self.assertIsNone(Token.get_default_expiration())
+
+
 class UserConfigTestCase(TestCase):
 
     @classmethod

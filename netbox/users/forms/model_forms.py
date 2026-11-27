@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from django import forms
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import password_validation
 from django.contrib.postgres.forms import SimpleArrayField
 from django.core.exceptions import FieldError
@@ -154,6 +155,13 @@ class UserTokenForm(forms.ModelForm):
 
         elif self.instance._state.adding:
             self.initial['version'] = TokenVersionChoices.V2
+            if 'expires' not in self.initial and (default_expiration := Token.get_default_expiration()):
+                self.initial['expires'] = default_expiration
+            if settings.API_TOKEN_MAX_LIFETIME:
+                self.fields['expires'].required = True
+                self.fields['expires'].help_text = _(
+                    'Tokens may be valid for at most {days} days.'
+                ).format(days=settings.API_TOKEN_MAX_LIFETIME)
 
     def save(self, commit=True):
         creating = self.instance.pk is None
